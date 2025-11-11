@@ -82,7 +82,7 @@ namespace EqualchanceGames.Tools.AutoTranslate
                         StringTableEntry targetWord;
                         if (targetLanguageTable.TryGetValue(entry.Id, out targetWord))
                         {
-                            if (String.IsNullOrEmpty(targetWord.Value) == false && translateParameters.canOverrideWords == false)
+                            if (translateParameters.canOverrideWords == false)
                             {
                                 continue;
                             }
@@ -141,7 +141,7 @@ namespace EqualchanceGames.Tools.AutoTranslate
 
                     if ( lists.Count != 0 ) 
                     {
-                        Dictionary<string, string> result = translator.Translate(lists, sourceLanguageTable.LocaleIdentifier.Code, targetLanguageTable.LocaleIdentifier.Code, translateParameters.canTranslateEmptyWords);
+                        Dictionary<string, string> result = translator.Translate(lists, sourceLanguageTable.LocaleIdentifier.Code, targetLanguageTable.LocaleIdentifier.Code);
 
                         foreach (var item in result)
                         {

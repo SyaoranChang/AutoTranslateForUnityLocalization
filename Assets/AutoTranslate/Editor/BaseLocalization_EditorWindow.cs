@@ -49,7 +49,8 @@ namespace EqualchanceGames.Tools.AutoTranslate.Windows
                 if ( _dropdownLanguages != null)
                 {
                     _dropdownLanguages.ClearOptions();
-                    _dropdownLanguages.AddOptions(_locales.Select(w => w.name).ToList());
+                    // Exclude Pseudo-Locale
+                    _dropdownLanguages.AddOptions(_locales.Where(w => !w.name.Contains("Pseudo-Locale")).Select(w => w.name).ToList());
                 }
                 else
                 {

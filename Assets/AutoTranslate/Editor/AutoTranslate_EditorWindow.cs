@@ -10,6 +10,7 @@ using EqualchanceGames.Tools.AutoTranslate.Editor;
 using UnityEngine.Localization;
 using EqualchanceGames.Tools.FactoryTranslate;
 using EqualchanceGames.Tools.InterfaceTranslate;
+using System.Threading;
 
 namespace EqualchanceGames.Tools.AutoTranslate.Windows
 {
@@ -17,6 +18,9 @@ namespace EqualchanceGames.Tools.AutoTranslate.Windows
     {
         // Window parameters
         protected const string k_WindowTitle = "Auto Translate for Unity Localization";
+
+        // EditorPrefs key for saving language selection
+        private const string PREF_KEY_SELECTED_LANGUAGES = "AutoTranslate_SelectedLanguages";
 
         // Arguments for execute
         private TranslateParameters _translateParameters = new TranslateParameters();
@@ -49,6 +53,9 @@ namespace EqualchanceGames.Tools.AutoTranslate.Windows
             base.OnEnable();
             _isErrorConnection = WebInformation.IsConnectedToInternet();
 
+            // Load saved preferences
+            _translateParameters.LoadPrefs();
+
             if (_sharedStringTables != null)
                 _checkListStringTable = new CheckListGUI(_sharedStringTables.Select(w => w.TableCollectionName).ToList());
             else
@@ -66,6 +73,9 @@ namespace EqualchanceGames.Tools.AutoTranslate.Windows
                 _checkListLanguages = new CheckListGUI(new List<string>());
             _checkListLanguages.Height = 600;
             _checkListLanguages.MinHeight = 500;
+
+            // Load saved language selection
+            LoadSelectedLanguages();
 
             _dropdownLanguages.UpdateSelected += DropdownLanguages_UpdateSelected;
 
@@ -98,8 +108,12 @@ namespace EqualchanceGames.Tools.AutoTranslate.Windows
             }
             if (_locales != null)
             {
-                _checkListLanguages = new CheckListGUI(_locales.Select(w => w.name).ToList());
+                // Exclude Pseudo-Locale
+                _checkListLanguages = new CheckListGUI(_locales.Where(w => !w.name.Contains("Pseudo-Locale")).Select(w => w.name).ToList());
                 if (_dropdownLanguages != null) _checkListLanguages.UpdateCheck(new List<string>() { _dropdownLanguages.Selected }, false, false);
+                
+                // Load saved language selection
+                LoadSelectedLanguages();
             }
 
             AutoTranslateSetting setting = AutoTranslateSetting.GetOrCreateSettings();
@@ -123,9 +137,20 @@ namespace EqualchanceGames.Tools.AutoTranslate.Windows
                 EditorGUILayout.HelpBox(translator.GetNameService() + " service does not support some dialects of languages, the choice of language will be changed to the generally accepted.", MessageType.Warning);
             }
 
-            _translateParameters.canOverrideWords = LinesGUI.DrawLineToggle("Override words that have a translation", _translateParameters.canOverrideWords, k_SeparationWidth);
-            _translateParameters.canTranslateEmptyWords = LinesGUI.DrawLineToggle("Single word translation. No translation errors, but attempts are exhausted faster.", _translateParameters.canTranslateEmptyWords, k_SeparationWidth);
-            _translateParameters.canTranslateSmartWords = LinesGUI.DrawLineToggle("Translate smart words", _translateParameters.canTranslateSmartWords, k_SeparationWidth);
+            bool newCanOverrideWords = LinesGUI.DrawLineToggle("Override words that have a translation", _translateParameters.canOverrideWords, k_SeparationWidth);
+            bool newCanTranslateEmptyWords = LinesGUI.DrawLineToggle("Translate words that don't have a translation", _translateParameters.canTranslateEmptyWords, k_SeparationWidth);
+            bool newCanTranslateSmartWords = LinesGUI.DrawLineToggle("Translate smart words", _translateParameters.canTranslateSmartWords, k_SeparationWidth);
+
+            // Save preferences when values change
+            if (newCanOverrideWords != _translateParameters.canOverrideWords ||
+                newCanTranslateEmptyWords != _translateParameters.canTranslateEmptyWords ||
+                newCanTranslateSmartWords != _translateParameters.canTranslateSmartWords)
+            {
+                _translateParameters.canOverrideWords = newCanOverrideWords;
+                _translateParameters.canTranslateEmptyWords = newCanTranslateEmptyWords;
+                _translateParameters.canTranslateSmartWords = newCanTranslateSmartWords;
+                _translateParameters.SavePrefs();
+            }
             //EditorGUILayout.BeginHorizontal(GUILayout.ExpandWidth(true));
             //EditorGUILayout.LabelField("Translate words that contain chars", GUILayout.Width(k_SeparationWidth));
             //int minchar = (int)MinChar;
@@ -138,7 +163,9 @@ namespace EqualchanceGames.Tools.AutoTranslate.Windows
 
             GUILayout.Space(10);
 
-            EditorGUILayout.HelpBox("  Found " + _locales?.Count + " languages" +
+            // Exclude Pseudo-Locale
+            int countLocales = _locales?.Count(w => !w.name.Contains("Pseudo-Locale")) ?? 0;
+            EditorGUILayout.HelpBox("  Found " + countLocales + " languages" +
                 "\n  Found " + _sharedStringTables?.Count + " table collection" + 
                 "\n  Found " + _stringTables?.Count + " string tables" + 
                 "\n  Found " + _assetTables?.Count + " asset tables", MessageType.Info);
@@ -153,7 +180,34 @@ namespace EqualchanceGames.Tools.AutoTranslate.Windows
             }
 
             LS = EditorGUILayout.BeginFoldoutHeaderGroup(LS, "Target languages");
-            if (LS) _checkListLanguages.DrawButtons();
+            if (LS)
+            {
+                // Store previous state to detect changes
+                var previousState = _checkListLanguages.RowCheckLists
+                    .Select(r => new { r.Name, r.IsActive })
+                    .ToList();
+
+                _checkListLanguages.DrawButtons();
+
+                // Check if any language selection changed
+                bool stateChanged = false;
+                for (int i = 0; i < _checkListLanguages.RowCheckLists.Count; i++)
+                {
+                    var current = _checkListLanguages.RowCheckLists[i];
+                    var previous = previousState.FirstOrDefault(p => p.Name == current.Name);
+                    if (previous != null && previous.IsActive != current.IsActive)
+                    {
+                        stateChanged = true;
+                        break;
+                    }
+                }
+
+                // Save if changed
+                if (stateChanged)
+                {
+                    SaveSelectedLanguages();
+                }
+            }
             EditorGUILayout.EndFoldoutHeaderGroup();
 
             var names = GetNames();
@@ -208,11 +262,13 @@ namespace EqualchanceGames.Tools.AutoTranslate.Windows
             _isErrorConnection = WebInformation.IsConnectedToInternet();
             if (_isErrorConnection ) return;
 
-            EditorUtility.DisplayCancelableProgressBar("Translating", "Load Tables", 0);
-
+            EditorUtility.DisplayCancelableProgressBar("Translating", "Load Tables...", 0);
+            Thread.Sleep(50);
+            
             UpdateLocalization();
-
-            EditorUtility.DisplayCancelableProgressBar("Translating", "Preparation translate", 0.1f);
+            
+            EditorUtility.DisplayCancelableProgressBar("Translating", "Preparation translate...", 0.05f);
+            Thread.Sleep(50);
 
             _selectedLocale = _locales.First(w => w.LocaleName == _dropdownLanguages.Selected);
 
@@ -234,17 +290,48 @@ namespace EqualchanceGames.Tools.AutoTranslate.Windows
                 }
             }
 
+            EditorUtility.DisplayCancelableProgressBar("Translating", "Initializing translator...", 0.08f);
+            Thread.Sleep(50);
+
             TranslateLocalization translateLocalization = new TranslateLocalization();
 
             _translateParameters.FillDictinary(_checkListStringTable.RowCheckLists);
+
+            // Calculate total count
+            int selectedTablesCount = _checkListStringTable.RowCheckLists.Count(r => r.IsActive);
+            int targetLanguagesCount = translateData.locales.Count;
+            int totalCount = selectedTablesCount * targetLanguagesCount;
+            int currentIndex = 0;
+
+            // Debug info
+            // UnityEngine.Debug.Log($"[AutoTranslate] Selected Tables: {selectedTablesCount}, Target Languages: {targetLanguagesCount}, Total: {totalCount}");
+            // UnityEngine.Debug.Log($"[AutoTranslate] translateData.sharedtables count: {translateData.sharedtables.Count}");
+            // UnityEngine.Debug.Log($"[AutoTranslate] translateData.locales count: {translateData.locales.Count}");
+
+            EditorUtility.DisplayCancelableProgressBar("Translating", $"Ready to translate {totalCount} items... (Tables: {selectedTablesCount}, Languages: {targetLanguagesCount})", 0.1f);
+            Thread.Sleep(100); // Increase delay to see the message
 
             try
             {
                 foreach (var translateStatus in translateLocalization.Make(_translateParameters, translateData))
                 {
-                    if (EditorUtility.DisplayCancelableProgressBar("Translating", "Translate... Table " + translateStatus.sharedTable + " | Language -" + translateStatus.targetLanguageTable, translateStatus.progress))
+                    //UnityEngine.Debug.Log($"[AutoTranslate] Status: sharedTable='{translateStatus.sharedTable}', targetLanguage='{translateStatus.targetLanguageTable}', progress={translateStatus.progress}");
+                    
+                    if (!string.IsNullOrEmpty(translateStatus.sharedTable))
                     {
-                        return;
+                        // Increment first, then display (so first table shows as 1/total)
+                        currentIndex++;
+                        
+                        string progressMessage = $"Translate... ({currentIndex}/{totalCount}) Table: {translateStatus.sharedTable} | Language: {translateStatus.targetLanguageTable}";
+                        
+                        // Display progress bar
+                        if (EditorUtility.DisplayCancelableProgressBar("Translating", progressMessage, translateStatus.progress))
+                        {
+                            return;
+                        }
+
+                        EditorUtility.DisplayCancelableProgressBar("Translating", progressMessage, translateStatus.progress);
+                        Thread.Sleep(50); // Longer delay to ensure visibility
                     }
                 }
             }
@@ -268,10 +355,15 @@ namespace EqualchanceGames.Tools.AutoTranslate.Windows
                 EditorUtility.ClearProgressBar();
             }
 
+            // Save all modified string tables
+            EditorUtility.DisplayProgressBar("Translating", "Saving string tables...", 0.95f);
             SaveStringTables();
-
-            EditorUtility.DisplayProgressBar("Translating", "Completed", 1f);
-
+            Thread.Sleep(200); // Show saving message for half a second
+            
+            // Show completion briefly
+            EditorUtility.DisplayProgressBar("Translating", "Translation completed!", 1f);
+            Thread.Sleep(500); // Show completion message for half a second
+            
             EditorUtility.ClearProgressBar();
         }
 
@@ -280,6 +372,53 @@ namespace EqualchanceGames.Tools.AutoTranslate.Windows
             foreach (var stringTable in _stringTables)
             {
                 EditorUtility.SetDirty(stringTable);
+            }
+        }
+
+        /// <summary>
+        /// Save selected languages to EditorPrefs
+        /// </summary>
+        private void SaveSelectedLanguages()
+        {
+            if (_checkListLanguages == null || _checkListLanguages.RowCheckLists == null)
+                return;
+
+            var selectedLanguages = _checkListLanguages.RowCheckLists
+                .Where(r => r.IsActive)
+                .Select(r => r.Name)
+                .ToList();
+
+            string serialized = string.Join("|", selectedLanguages);
+            EditorPrefs.SetString(PREF_KEY_SELECTED_LANGUAGES, serialized);
+        }
+
+        /// <summary>
+        /// Load selected languages from EditorPrefs
+        /// </summary>
+        private void LoadSelectedLanguages()
+        {
+            if (_checkListLanguages == null || _checkListLanguages.RowCheckLists == null)
+                return;
+
+            string serialized = EditorPrefs.GetString(PREF_KEY_SELECTED_LANGUAGES, "");
+            if (string.IsNullOrEmpty(serialized))
+                return;
+
+            var selectedLanguages = serialized.Split('|').ToList();
+            foreach (RowCheckList rowCheckList in _checkListLanguages.RowCheckLists)
+            {
+                if(!rowCheckList.IsAvailable)
+                {
+                    continue;
+                }
+                if(selectedLanguages.Contains(rowCheckList.Name))
+                {
+                    rowCheckList.IsActive = true;
+                }
+                else
+                {
+                    rowCheckList.IsActive = false;
+                }
             }
         }
     }

@@ -12,8 +12,9 @@ namespace EqualchanceGames.Tools.AutoTranslate.Editor
 
 		public const string MainDomainNameMenuItem = "Auto Localization";
 
-		[MenuItem(MainDomainNameMenuItem, false, 6000)]
-		public static void PriorityDomainName() {}
+		// Commented out invalid MenuItem - Unity requires menu items to have at least one submenu level
+		// [MenuItem(MainDomainNameMenuItem, false, 6000)]
+		// public static void PriorityDomainName() {}
 
 		[MenuItem("Auto Localization/Add Define Auto Localization", false, 10000 + 120)]
 		public static void AddDefine_AutoLocalization()

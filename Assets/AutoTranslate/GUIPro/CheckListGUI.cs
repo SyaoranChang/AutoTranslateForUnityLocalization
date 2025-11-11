@@ -11,7 +11,7 @@ namespace EqualchanceGames.Tools.GUIPro
 		public int Width = 1000;
         public int MinWidth = 100;
         public int Height;
-        public int MinHeight = 100;
+        public int MinHeight = 200;
         public Color BackColor = Color.gray;
 
 		private GUIStyle CheckListStyle;
